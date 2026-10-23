@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { Request, Response } from 'express';
 import { errorResponse, successResponse } from '../../utils/response';
+import { allocateInvoiceNumber } from '../../utils/invoiceNumber';
 
 const prisma = new PrismaClient();
 
@@ -97,6 +98,7 @@ export const getAllInvoices = async (req: Request, res: Response) => {
     if (search) {
       where.OR = [
         { id: { contains: search as string, mode: 'insensitive' } },
+        { invoiceNumber: { contains: search as string, mode: 'insensitive' } },
         { stripeInvoiceId: { contains: search as string, mode: 'insensitive' } },
         {
           restaurant: {
@@ -360,11 +362,14 @@ export const createInvoice = async (req: Request, res: Response) => {
       }
     }
 
+    const invoiceNumber = await allocateInvoiceNumber(prisma);
+
     // Create invoice
     const invoice = await prisma.invoice.create({
       data: {
         restaurantId,
         subscriptionId: subscriptionId || null,
+        invoiceNumber,
         stripeInvoiceId: `manual_${Date.now()}`,
         amountDue,
         amountPaid,

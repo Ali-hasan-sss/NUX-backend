@@ -298,6 +298,7 @@ model Invoice {
   id               String        @id @default(uuid())
   restaurantId     String
   subscriptionId   Int?
+  invoiceNumber    String        @unique
   stripeInvoiceId  String?       @unique
   hostedInvoiceUrl String?
   pdfUrl           String?
@@ -317,6 +318,12 @@ model Invoice {
 
   @@index([restaurantId, createdAt])
   @@index([subscriptionId])
+}
+
+/// Daily sequence for human-readable invoice numbers (INV-DD-MM-YY-0001).
+model InvoiceNumberCounter {
+  dayKey  String @id
+  lastSeq Int    @default(0)
 }
 
 model TopUpPackage {

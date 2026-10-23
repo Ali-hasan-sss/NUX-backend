@@ -21,6 +21,7 @@ import {
   syncFieldsFromStripeSub,
   setStripeAutoRenew,
 } from '../../utils/stripeSubscriptionSync';
+import { resolveInvoiceNumber } from '../../utils/invoiceNumber';
 
 /**
  * @swagger
@@ -647,6 +648,9 @@ export const confirmCheckoutSession = async (req: Request, res: Response) => {
       subscriptionUpdateData.stripeCurrentPeriodStart = stripeSync.stripeCurrentPeriodStart;
     }
 
+    const stripeInvoiceKey = (session as any)?.invoice || `manual_${payment.id}`;
+    const resolvedInvoice = await resolveInvoiceNumber(prisma, stripeInvoiceKey);
+
     await prisma.$transaction([
       prisma.payment.update({
         where: { id: payment.id },
@@ -667,7 +671,7 @@ export const confirmCheckoutSession = async (req: Request, res: Response) => {
       // Create or update invoice for the subscription
       prisma.invoice.upsert({
         where: {
-          stripeInvoiceId: (session as any)?.invoice || `manual_${payment.id}`,
+          stripeInvoiceId: stripeInvoiceKey,
         },
         update: {
           status: 'PAID',
@@ -675,12 +679,14 @@ export const confirmCheckoutSession = async (req: Request, res: Response) => {
           paymentMethod: paymentMethod,
           periodStart,
           periodEnd,
+          ...(resolvedInvoice.isNew ? { invoiceNumber: resolvedInvoice.invoiceNumber } : {}),
         },
         create: {
           restaurantId: subscriptionRow.restaurantId,
           subscriptionId: subscriptionRow.id,
           paymentId: payment.id,
-          stripeInvoiceId: (session as any)?.invoice || `manual_${payment.id}`,
+          invoiceNumber: resolvedInvoice.invoiceNumber,
+          stripeInvoiceId: stripeInvoiceKey,
           hostedInvoiceUrl: (session as any)?.invoice
             ? `https://dashboard.stripe.com/invoices/${(session as any).invoice}`
             : null,
@@ -777,6 +783,9 @@ export const confirmPayPalCheckout = async (req: Request, res: Response) => {
         ? (subscriptionRow.plan.annualPrice ?? subscriptionRow.plan.price * 12)
         : (subscriptionRow.plan.monthlyPrice ?? subscriptionRow.plan.price);
 
+    const paypalInvoiceKey = `paypal_${payment.id}`;
+    const resolvedPaypalInvoice = await resolveInvoiceNumber(prisma, paypalInvoiceKey);
+
     await prisma.$transaction([
       prisma.payment.update({
         where: { id: payment.id },
@@ -797,19 +806,23 @@ export const confirmPayPalCheckout = async (req: Request, res: Response) => {
         data: { isSubscriptionActive: true },
       }),
       prisma.invoice.upsert({
-        where: { stripeInvoiceId: `paypal_${payment.id}` },
+        where: { stripeInvoiceId: paypalInvoiceKey },
         update: {
           status: 'PAID',
           amountPaid: invoiceAmount,
           paymentMethod: 'PayPal',
           periodStart: now,
           periodEnd: endDate,
+          ...(resolvedPaypalInvoice.isNew
+            ? { invoiceNumber: resolvedPaypalInvoice.invoiceNumber }
+            : {}),
         },
         create: {
           restaurantId: subscriptionRow.restaurantId,
           subscriptionId: subscriptionRow.id,
           paymentId: payment.id,
-          stripeInvoiceId: `paypal_${payment.id}`,
+          invoiceNumber: resolvedPaypalInvoice.invoiceNumber,
+          stripeInvoiceId: paypalInvoiceKey,
           amountDue: invoiceAmount,
           amountPaid: invoiceAmount,
           currency: subscriptionRow.plan.currency || 'EUR',
@@ -981,6 +994,9 @@ export const stripeWebhook = async (req: Request, res: Response) => {
           where: { id: subscriptionRow.planId },
         });
 
+        const stripeInvoiceKey = (session as any)?.invoice || `manual_${payment.id}`;
+        const resolvedInvoice = await resolveInvoiceNumber(prisma, stripeInvoiceKey);
+
         await prisma.$transaction([
           prisma.payment.update({
             where: { id: payment.id },
@@ -1001,7 +1017,7 @@ export const stripeWebhook = async (req: Request, res: Response) => {
           // Create or update invoice for the subscription
           prisma.invoice.upsert({
             where: {
-              stripeInvoiceId: (session as any)?.invoice || `manual_${payment.id}`,
+              stripeInvoiceId: stripeInvoiceKey,
             },
             update: {
               status: 'PAID',
@@ -1009,12 +1025,14 @@ export const stripeWebhook = async (req: Request, res: Response) => {
               paymentMethod: paymentMethod,
               periodStart,
               periodEnd,
+              ...(resolvedInvoice.isNew ? { invoiceNumber: resolvedInvoice.invoiceNumber } : {}),
             },
             create: {
               restaurantId: subscriptionRow.restaurantId,
               subscriptionId: subscriptionRow.id,
               paymentId: payment.id,
-              stripeInvoiceId: (session as any)?.invoice || `manual_${payment.id}`,
+              invoiceNumber: resolvedInvoice.invoiceNumber,
+              stripeInvoiceId: stripeInvoiceKey,
               hostedInvoiceUrl: (session as any)?.invoice
                 ? `https://dashboard.stripe.com/invoices/${(session as any).invoice}`
                 : null,
@@ -1094,6 +1112,9 @@ export const stripeWebhook = async (req: Request, res: Response) => {
           subscriptionUpdateData.stripeCurrentPeriodStart = periodStart;
         }
 
+        const paidInvoiceKey = inv.id ?? '';
+        const resolvedPaidInvoice = await resolveInvoiceNumber(prisma, paidInvoiceKey);
+
         await prisma.$transaction([
           prisma.subscription.update({
             where: { id: row.id },
@@ -1104,18 +1125,22 @@ export const stripeWebhook = async (req: Request, res: Response) => {
             data: { isSubscriptionActive: true, isActive: true },
           }),
           prisma.invoice.upsert({
-            where: { stripeInvoiceId: inv.id ?? '' },
+            where: { stripeInvoiceId: paidInvoiceKey },
             update: {
               status: 'PAID',
               amountPaid: (inv.amount_paid ?? 0) / 100,
               paymentMethod: paymentMethod,
               periodStart: periodOrNow(periodStart),
               periodEnd: periodOrNow(periodEnd),
+              ...(resolvedPaidInvoice.isNew
+                ? { invoiceNumber: resolvedPaidInvoice.invoiceNumber }
+                : {}),
             },
             create: {
               restaurantId: row.restaurantId,
               subscriptionId: row.id,
-              stripeInvoiceId: inv.id ?? '',
+              invoiceNumber: resolvedPaidInvoice.invoiceNumber,
+              stripeInvoiceId: paidInvoiceKey,
               hostedInvoiceUrl: inv.hosted_invoice_url ?? null,
               pdfUrl: inv.invoice_pdf ?? null,
               amountDue: (inv.amount_due ?? 0) / 100,
@@ -1198,12 +1223,19 @@ export const stripeWebhook = async (req: Request, res: Response) => {
           where: { id: row.id },
           data: { paymentStatus: 'unpaid' },
         });
+        const resolvedFailedInvoice = await resolveInvoiceNumber(prisma, invoiceId);
         await prisma.invoice.upsert({
           where: { stripeInvoiceId: invoiceId },
-          update: { status: 'FAILED' },
+          update: {
+            status: 'FAILED',
+            ...(resolvedFailedInvoice.isNew
+              ? { invoiceNumber: resolvedFailedInvoice.invoiceNumber }
+              : {}),
+          },
           create: {
             restaurantId: row.restaurantId,
             subscriptionId: row.id,
+            invoiceNumber: resolvedFailedInvoice.invoiceNumber,
             stripeInvoiceId: invoiceId,
             hostedInvoiceUrl: inv.hosted_invoice_url ?? null,
             pdfUrl: inv.invoice_pdf ?? null,

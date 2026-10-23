@@ -12,6 +12,7 @@ import {
 import {
   cancelStripeSubscriptionImmediately,
 } from '../../utils/stripeSubscriptionSync';
+import { allocateInvoiceNumber } from '../../utils/invoiceNumber';
 
 const prisma = new PrismaClient();
 
@@ -485,10 +486,12 @@ export const refundSubscriptionPayment = async (req: Request, res: Response) => 
     );
     if (!existingLocal) {
       try {
+        const invoiceNumber = await allocateInvoiceNumber(prisma);
         await prisma.invoice.create({
           data: {
             restaurantId: subscription.restaurantId,
             subscriptionId: subscription.id,
+            invoiceNumber,
             stripeInvoiceId: target.stripeInvoiceId,
             amountDue: target.amountPaid,
             amountPaid: target.amountPaid,
