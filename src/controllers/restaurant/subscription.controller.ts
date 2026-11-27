@@ -40,6 +40,16 @@ function periodOrNow(value: unknown): Date {
   return value instanceof Date && !isNaN(value.getTime()) ? value : new Date();
 }
 
+/** Keep a period already stored on an invoice. Later webhooks must not move it. */
+function invoicePeriodPatch(
+  existing: { periodStart: Date | null; periodEnd: Date | null } | null,
+  start: Date,
+  end: Date,
+): { periodStart?: Date; periodEnd?: Date } {
+  if (existing?.periodStart && existing?.periodEnd) return {};
+  return { periodStart: start, periodEnd: end };
+}
+
 function billingPeriodFromActivation(opts: {
   activatedAt: Date;
   stripePeriodEnd?: Date;
@@ -650,6 +660,10 @@ export const confirmCheckoutSession = async (req: Request, res: Response) => {
 
     const stripeInvoiceKey = (session as any)?.invoice || `manual_${payment.id}`;
     const resolvedInvoice = await resolveInvoiceNumber(prisma, stripeInvoiceKey);
+    const existingStripeInvoice = await prisma.invoice.findUnique({
+      where: { stripeInvoiceId: stripeInvoiceKey },
+      select: { periodStart: true, periodEnd: true },
+    });
 
     await prisma.$transaction([
       prisma.payment.update({
@@ -677,8 +691,7 @@ export const confirmCheckoutSession = async (req: Request, res: Response) => {
           status: 'PAID',
           amountPaid: plan.price,
           paymentMethod: paymentMethod,
-          periodStart,
-          periodEnd,
+          ...invoicePeriodPatch(existingStripeInvoice, periodStart, periodEnd),
           ...(resolvedInvoice.isNew ? { invoiceNumber: resolvedInvoice.invoiceNumber } : {}),
         },
         create: {
@@ -785,6 +798,10 @@ export const confirmPayPalCheckout = async (req: Request, res: Response) => {
 
     const paypalInvoiceKey = `paypal_${payment.id}`;
     const resolvedPaypalInvoice = await resolveInvoiceNumber(prisma, paypalInvoiceKey);
+    const existingPaypalInvoice = await prisma.invoice.findUnique({
+      where: { stripeInvoiceId: paypalInvoiceKey },
+      select: { periodStart: true, periodEnd: true },
+    });
 
     await prisma.$transaction([
       prisma.payment.update({
@@ -811,8 +828,7 @@ export const confirmPayPalCheckout = async (req: Request, res: Response) => {
           status: 'PAID',
           amountPaid: invoiceAmount,
           paymentMethod: 'PayPal',
-          periodStart: now,
-          periodEnd: endDate,
+          ...invoicePeriodPatch(existingPaypalInvoice, now, endDate),
           ...(resolvedPaypalInvoice.isNew
             ? { invoiceNumber: resolvedPaypalInvoice.invoiceNumber }
             : {}),
@@ -996,6 +1012,10 @@ export const stripeWebhook = async (req: Request, res: Response) => {
 
         const stripeInvoiceKey = (session as any)?.invoice || `manual_${payment.id}`;
         const resolvedInvoice = await resolveInvoiceNumber(prisma, stripeInvoiceKey);
+        const existingCheckoutInvoice = await prisma.invoice.findUnique({
+          where: { stripeInvoiceId: stripeInvoiceKey },
+          select: { periodStart: true, periodEnd: true },
+        });
 
         await prisma.$transaction([
           prisma.payment.update({
@@ -1023,8 +1043,7 @@ export const stripeWebhook = async (req: Request, res: Response) => {
               status: 'PAID',
               amountPaid: plan?.price || 0,
               paymentMethod: paymentMethod,
-              periodStart,
-              periodEnd,
+              ...invoicePeriodPatch(existingCheckoutInvoice, periodStart, periodEnd),
               ...(resolvedInvoice.isNew ? { invoiceNumber: resolvedInvoice.invoiceNumber } : {}),
             },
             create: {
@@ -1085,6 +1104,9 @@ export const stripeWebhook = async (req: Request, res: Response) => {
           );
         }
 
+        const billedStart = invoicePeriod.stripeCurrentPeriodStart ?? periodStart;
+        const billedEnd = invoicePeriod.stripeCurrentPeriodEnd ?? periodEnd;
+
         // Get payment method from Stripe subscription
         let paymentMethod = 'stripe';
         try {
@@ -1114,6 +1136,14 @@ export const stripeWebhook = async (req: Request, res: Response) => {
 
         const paidInvoiceKey = inv.id ?? '';
         const resolvedPaidInvoice = await resolveInvoiceNumber(prisma, paidInvoiceKey);
+        const existingPaidInvoice = paidInvoiceKey
+          ? await prisma.invoice.findUnique({
+              where: { stripeInvoiceId: paidInvoiceKey },
+              select: { periodStart: true, periodEnd: true },
+            })
+          : null;
+        const billedPeriodStart = periodOrNow(billedStart);
+        const billedPeriodEnd = periodOrNow(billedEnd);
 
         await prisma.$transaction([
           prisma.subscription.update({
@@ -1130,8 +1160,7 @@ export const stripeWebhook = async (req: Request, res: Response) => {
               status: 'PAID',
               amountPaid: (inv.amount_paid ?? 0) / 100,
               paymentMethod: paymentMethod,
-              periodStart: periodOrNow(periodStart),
-              periodEnd: periodOrNow(periodEnd),
+              ...invoicePeriodPatch(existingPaidInvoice, billedPeriodStart, billedPeriodEnd),
               ...(resolvedPaidInvoice.isNew
                 ? { invoiceNumber: resolvedPaidInvoice.invoiceNumber }
                 : {}),
@@ -1148,8 +1177,8 @@ export const stripeWebhook = async (req: Request, res: Response) => {
               currency: (inv.currency || 'EUR').toUpperCase(),
               status: 'PAID',
               paymentMethod: paymentMethod,
-              periodStart: periodOrNow(periodStart),
-              periodEnd: periodOrNow(periodEnd),
+              periodStart: billedPeriodStart,
+              periodEnd: billedPeriodEnd,
             },
           }),
         ]);
