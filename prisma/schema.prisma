@@ -320,7 +320,7 @@ model Invoice {
   @@index([subscriptionId])
 }
 
-/// Daily sequence for human-readable invoice numbers (INV-DD-MM-YY-0001).
+/// Monthly sequence for invoice numbers (INV-01-MM-YY-0001), shared by every restaurant.
 model InvoiceNumberCounter {
   dayKey  String @id
   lastSeq Int    @default(0)

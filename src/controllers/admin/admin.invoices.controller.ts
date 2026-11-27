@@ -362,7 +362,10 @@ export const createInvoice = async (req: Request, res: Response) => {
       }
     }
 
-    const invoiceNumber = await allocateInvoiceNumber(prisma);
+    const invoiceNumber = await allocateInvoiceNumber(
+      prisma,
+      periodStart ? new Date(periodStart) : new Date(),
+    );
 
     // Create invoice
     const invoice = await prisma.invoice.create({

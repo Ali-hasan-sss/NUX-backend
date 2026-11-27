@@ -4,17 +4,19 @@ type Db = PrismaClient | Prisma.TransactionClient;
 
 const SEQUENCE_WIDTH = 4;
 
-/** INV-DD-MM-YY in Europe/Berlin, e.g. INV-23-10-26 */
+/**
+ * INV-01-MM-YY in Europe/Berlin from the billing period, e.g. INV-01-11-26.
+ * The day is always 01 so every invoice in that month shares one sequence.
+ */
 export function invoiceNumberPrefix(date: Date = new Date()): string {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/Berlin',
-    day: '2-digit',
     month: '2-digit',
     year: '2-digit',
   }).formatToParts(date);
   const pick = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((part) => part.type === type)?.value ?? '00';
-  return `INV-${pick('day')}-${pick('month')}-${pick('year')}`;
+  return `INV-01-${pick('month')}-${pick('year')}`;
 }
 
 export function formatSequentialInvoiceNumber(date: Date, sequence: number): string {
@@ -34,7 +36,7 @@ function readCounterSequence(row: Record<string, unknown> | undefined): number {
   return sequence;
 }
 
-async function nextDailySequence(db: Db, prefix: string): Promise<number> {
+async function nextMonthlySequence(db: Db, prefix: string): Promise<number> {
   const rows = await db.$queryRaw<Array<Record<string, unknown>>>`
     INSERT INTO "InvoiceNumberCounter" ("dayKey", "lastSeq")
     VALUES (${prefix}, 1)
@@ -46,7 +48,8 @@ async function nextDailySequence(db: Db, prefix: string): Promise<number> {
 }
 
 /**
- * Next unused number for the given day.
+ * Next unused number for the billing month.
+ * The sequence is global, so two restaurants never receive the same number.
  * Never falls back to 0001 when the counter row cannot be read, and skips a
  * sequence that is already stored on another invoice.
  */
@@ -56,7 +59,7 @@ export async function allocateInvoiceNumber(
 ): Promise<string> {
   const prefix = invoiceNumberPrefix(date);
   for (let attempt = 0; attempt < 25; attempt += 1) {
-    const sequence = await nextDailySequence(db, prefix);
+    const sequence = await nextMonthlySequence(db, prefix);
     const invoiceNumber = formatSequentialInvoiceNumber(date, sequence);
     const taken = await db.invoice.findUnique({
       where: { invoiceNumber },

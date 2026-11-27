@@ -659,7 +659,7 @@ export const confirmCheckoutSession = async (req: Request, res: Response) => {
     }
 
     const stripeInvoiceKey = (session as any)?.invoice || `manual_${payment.id}`;
-    const resolvedInvoice = await resolveInvoiceNumber(prisma, stripeInvoiceKey);
+    const resolvedInvoice = await resolveInvoiceNumber(prisma, stripeInvoiceKey, periodStart);
     const existingStripeInvoice = await prisma.invoice.findUnique({
       where: { stripeInvoiceId: stripeInvoiceKey },
       select: { periodStart: true, periodEnd: true },
@@ -797,7 +797,7 @@ export const confirmPayPalCheckout = async (req: Request, res: Response) => {
         : (subscriptionRow.plan.monthlyPrice ?? subscriptionRow.plan.price);
 
     const paypalInvoiceKey = `paypal_${payment.id}`;
-    const resolvedPaypalInvoice = await resolveInvoiceNumber(prisma, paypalInvoiceKey);
+    const resolvedPaypalInvoice = await resolveInvoiceNumber(prisma, paypalInvoiceKey, now);
     const existingPaypalInvoice = await prisma.invoice.findUnique({
       where: { stripeInvoiceId: paypalInvoiceKey },
       select: { periodStart: true, periodEnd: true },
@@ -1011,7 +1011,7 @@ export const stripeWebhook = async (req: Request, res: Response) => {
         });
 
         const stripeInvoiceKey = (session as any)?.invoice || `manual_${payment.id}`;
-        const resolvedInvoice = await resolveInvoiceNumber(prisma, stripeInvoiceKey);
+        const resolvedInvoice = await resolveInvoiceNumber(prisma, stripeInvoiceKey, periodStart);
         const existingCheckoutInvoice = await prisma.invoice.findUnique({
           where: { stripeInvoiceId: stripeInvoiceKey },
           select: { periodStart: true, periodEnd: true },
@@ -1135,7 +1135,11 @@ export const stripeWebhook = async (req: Request, res: Response) => {
         }
 
         const paidInvoiceKey = inv.id ?? '';
-        const resolvedPaidInvoice = await resolveInvoiceNumber(prisma, paidInvoiceKey);
+        const resolvedPaidInvoice = await resolveInvoiceNumber(
+          prisma,
+          paidInvoiceKey,
+          billedStart ?? new Date(),
+        );
         const existingPaidInvoice = paidInvoiceKey
           ? await prisma.invoice.findUnique({
               where: { stripeInvoiceId: paidInvoiceKey },
@@ -1252,7 +1256,12 @@ export const stripeWebhook = async (req: Request, res: Response) => {
           where: { id: row.id },
           data: { paymentStatus: 'unpaid' },
         });
-        const resolvedFailedInvoice = await resolveInvoiceNumber(prisma, invoiceId);
+        const failedPeriod = extractPeriodFromInvoice(invFull);
+        const resolvedFailedInvoice = await resolveInvoiceNumber(
+          prisma,
+          invoiceId,
+          failedPeriod.stripeCurrentPeriodStart ?? new Date(),
+        );
         await prisma.invoice.upsert({
           where: { stripeInvoiceId: invoiceId },
           update: {
